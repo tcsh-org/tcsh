@@ -459,7 +459,9 @@ realloc(ptr_t cp, size_t nbytes)
 #else
 #define M_U_S_CONST const
 #endif
+#if !defined(__DragonFly__)
 size_t malloc_usable_size(M_U_S_CONST void *);
+#endif
 size_t
 malloc_usable_size(M_U_S_CONST void *ptr)
 {
