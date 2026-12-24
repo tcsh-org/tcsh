@@ -222,6 +222,7 @@ extern	void	 	  savehist	(struct wordent *, int);
 extern	char		 *fmthist	(int, ptr_t);
 extern	void		  rechist	(Char *, int);
 extern	void		  loadhist	(Char *, int);
+extern	void		  mergehistdone	(void);
 extern	void		  displayHistStats(const char *);
 extern	void		  sethistory	(int);
 
