@@ -64,6 +64,7 @@ static	void	hfree	(struct Hist *);
 
 /* #define DEBUG_HIST 1 */
 
+static const int fastMergeErase = 1;
 static unsigned histCount = 0;		/* number elements on history list */
 static int histlen = 0;
 static struct Hist *histTail = NULL;     /* last element on history list */
@@ -147,7 +148,10 @@ savehist(
 	return;
     if (sp)
         (void) enthist(++eventno, sp, 1, mflg, histlen);
-    discardExcess(histlen);
+    /* While merging, Href does not yet reflect list order, so pruning by it
+     * would discard the wrong entries.  mergehistdone() prunes afterwards. */
+    if (!mflg)
+	discardExcess(histlen);
 }
 
 #define USE_JENKINS_HASH 1
@@ -625,6 +629,15 @@ heq(const struct wordent *a0, const struct wordent *b0)
     }
 }
 
+/* Renumber entries following p, which we will be deleting. */
+PG_STATIC void
+renumberHist(struct Hist *p)
+{
+    int n = p->Href;
+    while ((p = p->Hnext))
+        p->Href = n--;
+}
+
 /* The hash table is implemented as an array of pointers to Hist entries.  Each
  * entry is located in the table using hash2tableIndex() and checking the
  * following entries in case of a collision (linear rehash).  Free entries in
@@ -954,6 +967,8 @@ enthist(
                  * to insert the new entry, then remember the place. */
                 if (mflg && Htime != 0 && p->Hprev->Htime >= Htime)
                     pTime = p->Hprev;
+		if (!fastMergeErase)
+		    renumberHist(p);	/* Reset Href of subsequent entries */
                 hremove(p);
 		hfree(p);
                 p = NULL;               /* so new entry is allocated below */
@@ -1019,10 +1034,11 @@ enthist(
               }
           }
         /* pp is now the last entry with time >= to np. */
-	/* renumber at end of loadhist */
-	/* Before inserting np after pp, bubble its Hnum & Href values down
-	 * through the earlier part of list. */
-	bubbleHnumHrefDown(np, pp);
+	if (!fastMergeErase) {		/* renumber at end of loadhist */
+	    /* Before inserting np after pp, bubble its Hnum & Href values down
+	     * through the earlier part of list. */
+	    bubbleHnumHrefDown(np, pp);
+	}
     }
     else
         pp = &Histlist;                 /* insert at beginning of history */
@@ -1321,6 +1337,8 @@ rechist(Char *xfname, int ref)
 	    getexit(osetexit);
 	    if (setexit() == 0)
 		loadhist(fname, 1);
+	    else
+		mergehistdone();	/* merge was interrupted: tidy up */
 	    resexit(osetexit);
 	}
     }
@@ -1375,7 +1393,28 @@ loadhist(Char *fname, int mflg)
     else
 	loadhist_cmd[2] = STRtildothist;
 
+    /* For merges, dosource() calls mergehistdone() once the file is read. */
     dosource(loadhist_cmd, NULL);
+}
+
+/* Finish a history merge ("source -m", "history -M", "savehist merge").
+ *
+ * While merging, enthist() leaves Hnum and Href alone (fastMergeErase), so a
+ * merged-in entry carries a fresh, high event number wherever its timestamp
+ * places it, and savehist() does not prune the list.  Pruning then would make
+ * discardExcess() keep stale entries from the file and drop the newest
+ * commands, because it judges age by Href.  Instead, renumber every entry by
+ * its final position in the list and only then trim the list to $history.
+ * Both steps are linear and it is safe to call this more than once. */
+void
+mergehistdone(void)
+{
+    int n = eventno;
+    struct Hist *hp = &Histlist;
+
+    while ((hp = hp->Hnext))
+	hp->Hnum = hp->Href = n--;
+    discardExcess(histlen);
 }
 
 void
